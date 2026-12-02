@@ -32,7 +32,7 @@ const DB = {
   },
 };
 const env = { DB, SESSION_TTL: "2592000", ARENA_ENERGY_MAX: "5", ARENA_ENERGY_REGEN_MINUTES: "30", ADMIN_KEY: "test-admin" };
-const worker = (await import("../.test-build/src/index.js")).default;
+const worker = (await import(process.env.WORKER_MODULE ?? "../.test-build/src/index.js")).default;
 
 async function call(method, path, bodyObj, token, extraHeaders = {}) {
   const headers = { "content-type": "application/json", ...extraHeaders };

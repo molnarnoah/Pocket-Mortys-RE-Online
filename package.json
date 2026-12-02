@@ -10,7 +10,8 @@
     "db:migrate:local": "wrangler d1 migrations apply pocket-mortys-re-online-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply pocket-mortys-re-online-db --remote",
     "typecheck": "tsc --noEmit",
-    "test": "tsc -p test/tsconfig.json && node --no-warnings test/smoke.mjs"
+    "test": "tsc -p test/tsconfig.json && node --no-warnings test/smoke.mjs",
+    "build:single": "tsc -p test/tsconfig.cjs.json; node scripts/bundle.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20241205.0",
