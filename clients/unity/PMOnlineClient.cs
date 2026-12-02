@@ -194,6 +194,12 @@ public static class PMOnlineClient
 
 	public static IEnumerator Health(Action<Response> done) => Get("/health", done);
 
+	[Serializable] private class PasswordBody { public string password; }
+
+	// Deletes the account on the server and forgets the token here.
+	public static IEnumerator DeleteAccount(string password, Action<Response> done) =>
+		Post<Response>("/user/delete", new PasswordBody { password = password }, r => { if (r.ok) Token = ""; done?.Invoke(r); });
+
 	// ---- session ----
 
 	public static IEnumerator State(Action<StateResponse> done) => Get("/session/state", done);
