@@ -34,7 +34,7 @@ export async function requireSession(ctx: Ctx): Promise<{ user: User; sessionId:
   const b = await body<Record<string, unknown>>(ctx);
   const sessionId = (b.session_id ?? ctx.url.searchParams.get("session_id")) as string;
   const user = await sessionUser(ctx.env, sessionId);
-  if (!user) throw new ApiError(401, "INVALID_SESSION", "Session expired; log in again.");
+  if (!user) throw new ApiError(401, "SESSION_NOT_FOUND", "Session expired; log in again.");
   return { user, sessionId, b };
 }
 
@@ -49,7 +49,7 @@ async function issueSecret(env: Env, userId: string): Promise<string> {
 export async function register(ctx: Ctx): Promise<Response> {
   const b = await body<{ username?: unknown; player_avatar_ids?: unknown }>(ctx);
   const username = typeof b.username === "string" ? b.username.trim() : "";
-  if (!USERNAME.test(username)) return pmError("INVALID_USERNAME");
+  if (!USERNAME.test(username)) return pmError(username.length < 3 || username.length > 20 ? "USERNAME_LENGTH" : "USERNAME_CHARACTERS");
   const avatars = Array.isArray(b.player_avatar_ids) ? b.player_avatar_ids.filter((a): a is string => typeof a === "string") : [];
   const avatar = avatars[0] ?? "PlayerAvatarRick";
   const t = now();
@@ -61,7 +61,7 @@ export async function register(ctx: Ctx): Promise<Response> {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(id, username, await hashPassword(randomId(32)), avatar, setting(ctx.env, "ARENA_ENERGY_MAX"), t, t, t).run();
   } catch (e) {
-    if (String(e).includes("UNIQUE")) return pmError("USERNAME_TAKEN", 409);
+    if (String(e).includes("UNIQUE")) return pmError("USERNAME_DUPLICATE", 409);
     throw e;
   }
   await ctx.env.DB.prepare("INSERT INTO decks (user_id, slot, morty_ids, is_active) VALUES (?, 0, '[]', 1)").bind(id).run();
@@ -79,10 +79,10 @@ export async function link(ctx: Ctx): Promise<Response> {
 // POST /pm/user/login {secret, consent_identifier} -> {session_url}
 export async function login(ctx: Ctx): Promise<Response> {
   const b = await body<{ secret?: unknown }>(ctx);
-  if (typeof b.secret !== "string" || b.secret.length < 16 || b.secret.length > 128) return pmError("INVALID_SECRET", 401);
+  if (typeof b.secret !== "string" || b.secret.length < 16 || b.secret.length > 128) return pmError("SECRET_INVALID", 401);
   const row = await ctx.env.DB.prepare("SELECT user_id FROM pm_secrets WHERE secret_hash = ?")
     .bind(await sha256(b.secret)).first<{ user_id: string }>();
-  if (!row) return pmError("INVALID_SECRET", 401);
+  if (!row) return pmError("SECRET_INVALID", 401);
   const t = now();
   const sessionId = randomId(24);
   // One live session per player, like the original (a new login ends the old one).
@@ -99,7 +99,7 @@ export async function login(ctx: Ctx): Promise<Response> {
 export async function events(ctx: Ctx): Promise<Response> {
   const sessionId = ctx.url.searchParams.get("session_id") ?? "";
   const user = await sessionUser(ctx.env, sessionId);
-  if (!user) return pmError("INVALID_SESSION", 401);
+  if (!user) return pmError("SESSION_NOT_FOUND", 401);
   const base = `${ctx.url.origin}/pm`;
   const start = {
     session_id: sessionId,
