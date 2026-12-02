@@ -22,6 +22,7 @@ const routes: [string, string, Handler][] = [
   ["POST", "/user/register", user.register],
   ["POST", "/user/login", user.login],
   ["POST", "/user/logout", user.logout],
+  ["POST", "/user/delete", user.deleteAccount],
 
   ["*", "/session/state", session.state],
   ["POST", "/session/owned_morties/upload", session.uploadMortys],

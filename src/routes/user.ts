@@ -1,5 +1,5 @@
 // /user/register, /user/login - accounts with username + password; returns a bearer token.
-import { ApiError, Ctx, body, createSession, hashPassword, json, now, publicUser, randomId, setting, str, verifyPassword, User } from "../lib.js";
+import { ApiError, Ctx, body, createSession, hashPassword, json, now, publicUser, randomId, requireUser, setting, str, verifyPassword, User } from "../lib.js";
 
 const USERNAME = /^[A-Za-z0-9_\-]{3,20}$/;
 
@@ -51,5 +51,22 @@ export async function logout(ctx: Ctx): Promise<Response> {
     const { sha256 } = await import("../lib.js");
     await ctx.env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await sha256(token)).run();
   }
+  return json({ ok: true });
+}
+
+// Body: { password } - deletes the account and everything it owns (sessions, Mortys, decks, matches, rewards,
+// offers, raid/tournament entries cascade). Other players' records keep the trade/match but lose the link.
+export async function deleteAccount(ctx: Ctx): Promise<Response> {
+  const u = requireUser(ctx);
+  const b = await body<{ password?: unknown }>(ctx);
+  const password = str(b.password, "password", 1, 128);
+  const row = await ctx.env.DB.prepare("SELECT password_hash FROM users WHERE id = ?").bind(u.id).first<{ password_hash: string }>();
+  if (!row || !(await verifyPassword(password, row.password_hash)))
+    throw new ApiError(401, "bad_credentials", "Wrong password.");
+  await ctx.env.DB.batch([
+    ctx.env.DB.prepare("UPDATE trade_offers SET accepted_by = NULL WHERE accepted_by = ?").bind(u.id),
+    ctx.env.DB.prepare("UPDATE arena_matches SET opponent_id = NULL WHERE opponent_id = ?").bind(u.id),
+    ctx.env.DB.prepare("DELETE FROM users WHERE id = ?").bind(u.id),
+  ]);
   return json({ ok: true });
 }

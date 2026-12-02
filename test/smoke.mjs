@@ -6,6 +6,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const sqlite = new DatabaseSync(":memory:");
+sqlite.exec("PRAGMA foreign_keys = ON"); // D1 enforces foreign keys
 for (const f of readdirSync(new URL("../migrations", import.meta.url)).sort())
   sqlite.exec(readFileSync(new URL(`../migrations/${f}`, import.meta.url), "utf8"));
 
@@ -146,6 +147,15 @@ const er = await get("/event/pendingRewards", B); assert.equal(er.rewards[0].ran
 const ec = await post("/event/claimRewards", {}, B); assert.equal(ec.coins, 1000);
 assert.equal((await post("/event/claimRewards", {}, B)).coins, 0);
 step("tournament ladder fed by arena, standings, end-of-event rewards once");
+
+// account deletion (B traded with A and was A's arena opponent, so the cascade + unlinking both matter)
+assert.equal((await post("/user/delete", { password: "wrong-one" }, B)).error, "bad_credentials");
+assert.ok((await post("/user/delete", { password: "aw-geez-rick" }, B)).ok);
+assert.equal((await get("/session/state", B)).status, 401);
+assert.equal((await post("/user/login", { username: "morty_3ds", password: "aw-geez-rick" })).status, 401);
+assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM owned_mortys o JOIN users u ON u.id = o.user_id WHERE u.username = 'morty_3ds'").get().n, 0);
+assert.ok((await get("/session/state", A)).ok);
+step("delete account: password check, cascade, others unaffected");
 
 assert.equal((await get("/nope")).status, 404);
 assert.equal((await get("/user/login")).status, 405); step("404 / 405");

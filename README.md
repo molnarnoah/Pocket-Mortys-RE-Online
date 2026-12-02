@@ -62,6 +62,7 @@ client's endpoint names where one existed.
 | POST | `/user/register` | `username, password, platform?` | 201 + token |
 | POST | `/user/login` | `username, password, platform?` | token |
 | POST | `/user/logout` | | ends this token |
+| POST | `/user/delete` | `password` | deletes the account and everything it owns |
 | GET/POST | `/session/state` | | profile, online Mortys, decks |
 | POST | `/session/owned_morties/upload` | `mortys: [{mortyId, level, xp?, data?}]` | 1-50 at a time |
 | POST | `/session/owned_morties/update` | `id, level, xp?, data?` | refreshes an uploaded Morty; refused while it is in a trade offer |

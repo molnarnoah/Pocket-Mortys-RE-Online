@@ -1,15 +1,19 @@
-# Builds the 3DS client (clients/3ds) with devkitARM and uploads pocket-mortys-re.3dsx as an artifact.
+# Builds the 3DS client (clients/3ds): .3dsx with devkitARM, then a .cia with makerom + bannertool
+# (built from source). Both are uploaded as an artifact and, on main, published to the `3ds-builds` branch.
 name: 3ds-client
 on:
   push:
     paths: ["clients/3ds/**", ".github/workflows/3ds.yml"]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   host-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: make -C clients/3ds test
+
   build:
     needs: host-tests
     runs-on: ubuntu-latest
@@ -23,5 +27,49 @@ jobs:
       - run: make -C clients/3ds
       - uses: actions/upload-artifact@v4
         with:
+          name: elf
+          path: |
+            clients/3ds/pocket-mortys-re.elf
+            clients/3ds/pocket-mortys-re.3dsx
+            clients/3ds/romfs/cacert.pem
+
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: elf
+          path: clients/3ds
+      - name: Build makerom and bannertool
+        run: |
+          mkdir -p /tmp/tools && cd /tmp/tools
+          git clone --depth 1 https://github.com/3DSGuy/Project_CTR.git
+          make -C Project_CTR/makerom -j2 > /tmp/makerom.log 2>&1 || (tail -40 /tmp/makerom.log; exit 1)
+          sudo cp "$(find Project_CTR/makerom -type f -name makerom -perm -u+x | head -1)" /usr/local/bin/makerom
+          git clone --depth 1 https://github.com/carstene1ns/3ds-bannertool.git bannertool
+          cmake -S bannertool -B bannertool/build -DCMAKE_BUILD_TYPE=Release > /tmp/bt.log 2>&1
+          cmake --build bannertool/build -j2 >> /tmp/bt.log 2>&1 || (tail -40 /tmp/bt.log; exit 1)
+          sudo cp bannertool/build/bannertool /usr/local/bin/bannertool
+      - name: Make the CIA
+        working-directory: clients/3ds
+        run: |
+          bannertool makebanner -i meta/banner.png -a meta/banner.wav -o banner.bnr
+          bannertool makesmdh -s "Pocket Mortys RE" -l "Pocket Mortys RE - fan port, online client" -p "Pocket Mortys RE" -i icon.png -o icon.icn
+          makerom -f cia -o pocket-mortys-re.cia -elf pocket-mortys-re.elf -rsf meta/app.rsf -icon icon.icn -banner banner.bnr -exefslogo -target t
+          ls -la pocket-mortys-re.cia pocket-mortys-re.3dsx
+      - uses: actions/upload-artifact@v4
+        with:
           name: pocket-mortys-re-3ds
-          path: clients/3ds/pocket-mortys-re.3dsx
+          path: |
+            clients/3ds/pocket-mortys-re.3dsx
+            clients/3ds/pocket-mortys-re.cia
+      - name: Publish to the 3ds-builds branch
+        if: github.ref == 'refs/heads/main'
+        run: |
+          mkdir /tmp/pub && cp clients/3ds/pocket-mortys-re.3dsx clients/3ds/pocket-mortys-re.cia /tmp/pub/
+          printf "Built from %s on %s\n" "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%MZ)" > /tmp/pub/BUILD.txt
+          cd /tmp/pub && git init -q -b 3ds-builds && git add -A
+          git -c user.name="github-actions" -c user.email="github-actions@users.noreply.github.com" commit -q -m "3DS build ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" 3ds-builds
