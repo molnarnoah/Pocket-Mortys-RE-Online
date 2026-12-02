@@ -1,0 +1,27 @@
+# Builds the 3DS client (clients/3ds) with devkitARM and uploads pocket-mortys-re.3dsx as an artifact.
+name: 3ds-client
+on:
+  push:
+    paths: ["clients/3ds/**", ".github/workflows/3ds.yml"]
+  workflow_dispatch:
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -C clients/3ds test
+  build:
+    needs: host-tests
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitarm:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Portlibs (curl + mbedTLS)
+        run: dkp-pacman -Sy --needed --noconfirm 3ds-curl 3ds-mbedtls 3ds-zlib
+      - name: CA bundle for HTTPS
+        run: curl -fsSL https://curl.se/ca/cacert.pem -o clients/3ds/romfs/cacert.pem
+      - run: make -C clients/3ds
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocket-mortys-re-3ds
+          path: clients/3ds/pocket-mortys-re.3dsx

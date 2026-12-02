@@ -4,3 +4,8 @@ node_modules/
 dist/
 .test-build/
 .cjs-build/
+clients/3ds/build/
+clients/3ds/*.3dsx
+clients/3ds/*.elf
+clients/3ds/*.smdh
+clients/3ds/romfs/cacert.pem
