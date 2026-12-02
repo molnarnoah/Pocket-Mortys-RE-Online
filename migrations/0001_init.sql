@@ -1,7 +1,7 @@
 -- Pocket Mortys RE Online - initial schema.
 -- Timestamps are Unix seconds (INTEGER). IDs are random hex strings made by the Worker.
 
-CREATE TABLE users (
+CREATE TABLE IF NOT EXISTS users (
   id              TEXT PRIMARY KEY,
   username        TEXT NOT NULL UNIQUE COLLATE NOCASE,
   password_hash   TEXT NOT NULL,          -- PBKDF2-SHA256, "iterations$saltHex$hashHex"
@@ -17,17 +17,17 @@ CREATE TABLE users (
   last_seen       INTEGER NOT NULL
 );
 
-CREATE TABLE sessions (
+CREATE TABLE IF NOT EXISTS sessions (
   token_hash  TEXT PRIMARY KEY,            -- SHA-256 of the bearer token
   user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   platform    TEXT NOT NULL DEFAULT 'windows',  -- windows | 3ds | other
   created_at  INTEGER NOT NULL,
   expires_at  INTEGER NOT NULL
 );
-CREATE INDEX sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
 
 -- Mortys a player owns online (uploaded from / synced with the client).
-CREATE TABLE owned_mortys (
+CREATE TABLE IF NOT EXISTS owned_mortys (
   id          TEXT PRIMARY KEY,
   user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   morty_id    TEXT NOT NULL,               -- MortyInfo id, e.g. "MortyDefault"
@@ -37,9 +37,9 @@ CREATE TABLE owned_mortys (
   locked      INTEGER NOT NULL DEFAULT 0,  -- 1 = in a trade offer, can't be moved
   created_at  INTEGER NOT NULL
 );
-CREATE INDEX owned_mortys_user ON owned_mortys(user_id);
+CREATE INDEX IF NOT EXISTS owned_mortys_user ON owned_mortys(user_id);
 
-CREATE TABLE decks (
+CREATE TABLE IF NOT EXISTS decks (
   user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   slot        INTEGER NOT NULL,            -- 0..n
   morty_ids   TEXT NOT NULL DEFAULT '[]',  -- JSON array of owned_mortys.id (max 5)
@@ -48,7 +48,7 @@ CREATE TABLE decks (
 );
 
 -- Arena: each ranked match is issued by the server and can be reported once.
-CREATE TABLE arena_matches (
+CREATE TABLE IF NOT EXISTS arena_matches (
   id            TEXT PRIMARY KEY,
   user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   opponent_id   TEXT,                       -- NULL for a bot match
@@ -59,9 +59,9 @@ CREATE TABLE arena_matches (
   created_at    INTEGER NOT NULL,
   reported_at   INTEGER
 );
-CREATE INDEX arena_matches_user ON arena_matches(user_id, created_at);
+CREATE INDEX IF NOT EXISTS arena_matches_user ON arena_matches(user_id, created_at);
 
-CREATE TABLE arena_rewards (
+CREATE TABLE IF NOT EXISTS arena_rewards (
   id          TEXT PRIMARY KEY,
   user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   kind        TEXT NOT NULL,               -- coins | coupons | item
@@ -71,10 +71,10 @@ CREATE TABLE arena_rewards (
   claimed_at  INTEGER,
   created_at  INTEGER NOT NULL
 );
-CREATE INDEX arena_rewards_user ON arena_rewards(user_id, claimed_at);
+CREATE INDEX IF NOT EXISTS arena_rewards_user ON arena_rewards(user_id, claimed_at);
 
 -- Trading: an offer puts one owned Morty up and names the Morty id wanted in return.
-CREATE TABLE trade_offers (
+CREATE TABLE IF NOT EXISTS trade_offers (
   id              TEXT PRIMARY KEY,
   user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   owned_morty_id  TEXT NOT NULL REFERENCES owned_mortys(id) ON DELETE CASCADE,
@@ -86,10 +86,10 @@ CREATE TABLE trade_offers (
   created_at      INTEGER NOT NULL,
   completed_at    INTEGER
 );
-CREATE INDEX trade_offers_open ON trade_offers(status, wanted_morty_id);
+CREATE INDEX IF NOT EXISTS trade_offers_open ON trade_offers(status, wanted_morty_id);
 
 -- Raid bosses: one shared HP pool per event; players add damage.
-CREATE TABLE raid_events (
+CREATE TABLE IF NOT EXISTS raid_events (
   id          TEXT PRIMARY KEY,
   boss_morty  TEXT NOT NULL,
   boss_level  INTEGER NOT NULL,
@@ -99,7 +99,7 @@ CREATE TABLE raid_events (
   ends_at     INTEGER NOT NULL
 );
 
-CREATE TABLE raid_contributions (
+CREATE TABLE IF NOT EXISTS raid_contributions (
   raid_id   TEXT NOT NULL REFERENCES raid_events(id) ON DELETE CASCADE,
   user_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   damage    INTEGER NOT NULL DEFAULT 0,
@@ -109,7 +109,7 @@ CREATE TABLE raid_contributions (
 );
 
 -- Tournaments ("events"/brackets): a timed ladder; score = wins in the event window.
-CREATE TABLE tournaments (
+CREATE TABLE IF NOT EXISTS tournaments (
   id          TEXT PRIMARY KEY,
   name        TEXT NOT NULL,
   starts_at   INTEGER NOT NULL,
@@ -117,7 +117,7 @@ CREATE TABLE tournaments (
   rules       TEXT NOT NULL DEFAULT '{}'   -- JSON: level cap, allowed elements, ...
 );
 
-CREATE TABLE tournament_entries (
+CREATE TABLE IF NOT EXISTS tournament_entries (
   tournament_id TEXT NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE,
   user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   score         INTEGER NOT NULL DEFAULT 0,
