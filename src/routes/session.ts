@@ -56,6 +56,19 @@ export async function lockMorty(ctx: Ctx): Promise<Response> {
   return ok();
 }
 
+// Body: { id, level, xp?, data? } - refreshes an uploaded Morty after it changed in the campaign.
+// Mortys locked in a trade offer can't change, so the buyer gets what was listed.
+export async function updateMorty(ctx: Ctx): Promise<Response> {
+  const u = requireUser(ctx);
+  const b = await body<{ id?: unknown; level?: unknown; xp?: unknown; data?: unknown }>(ctx);
+  const data = JSON.stringify(b.data ?? {});
+  if (data.length > 4000) throw new ApiError(400, "bad_field", "Morty data too large.");
+  const r = await ctx.env.DB.prepare("UPDATE owned_mortys SET level = ?, xp = ?, data = ? WHERE id = ? AND user_id = ? AND locked = 0")
+    .bind(int(b.level, "level", 1, 100), int(b.xp ?? 0, "xp"), data, str(b.id, "id"), u.id).run();
+  if (!r.meta.changes) throw new ApiError(404, "not_found", "No such unlocked Morty.");
+  return ok();
+}
+
 // Body: { slot, mortyIds: [owned ids, max 5], active?: bool }
 export async function editDeck(ctx: Ctx): Promise<Response> {
   const u = requireUser(ctx);

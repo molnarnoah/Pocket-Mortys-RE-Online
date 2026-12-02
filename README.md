@@ -64,6 +64,7 @@ client's endpoint names where one existed.
 | POST | `/user/logout` | | ends this token |
 | GET/POST | `/session/state` | | profile, online Mortys, decks |
 | POST | `/session/owned_morties/upload` | `mortys: [{mortyId, level, xp?, data?}]` | 1-50 at a time |
+| POST | `/session/owned_morties/update` | `id, level, xp?, data?` | refreshes an uploaded Morty; refused while it is in a trade offer |
 | POST | `/session/owned_morties/lock` | `id, locked` | |
 | POST | `/session/deck/edit` | `slot, mortyIds[], active?` | |
 | POST | `/session/avatar` | `avatarId` | |

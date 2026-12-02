@@ -77,7 +77,10 @@ assert.ok((await post("/session/deck/edit", { slot: 0, mortyIds: [upB.ids[0]], a
 assert.equal((await post("/session/deck/edit", { slot: 0, mortyIds: [upB.ids[0]] }, A)).error, "not_owned");
 const st = await get("/session/state", A);
 assert.equal(st.ownedMortys.length, 3); assert.deepEqual(st.decks[0].mortyIds, [upA.ids[0], upA.ids[1]]);
-step("upload Mortys, edit decks, ownership check, state");
+assert.ok((await post("/session/owned_morties/update", { id: upA.ids[1], level: 13, xp: 40, data: { json: "{}" } }, A)).ok);
+assert.equal((await post("/session/owned_morties/update", { id: upB.ids[0], level: 13 }, A)).error, "not_found");
+assert.equal((await get("/session/state", A)).ownedMortys[1].level, 13);
+step("upload Mortys, edit decks, ownership check, update, state");
 
 // arena
 const en = await get("/arena/energy/fetch", A); assert.equal(en.energy, 5);
