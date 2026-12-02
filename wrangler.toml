@@ -1,0 +1,17 @@
+name = "pocket-mortys-re-online-api"
+main = "src/index.ts"
+compatibility_date = "2024-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "pocket-mortys-re-online-db"
+# Replace with the id printed by `npx wrangler d1 create pocket-mortys-re-online-db`.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[vars]
+# Seconds a login token stays valid (30 days).
+SESSION_TTL = "2592000"
+ARENA_ENERGY_MAX = "5"
+# Minutes to regain one arena energy point.
+ARENA_ENERGY_REGEN_MINUTES = "30"

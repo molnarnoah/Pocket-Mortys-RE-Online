@@ -1,0 +1,89 @@
+// Pocket Mortys RE Online - Cloudflare Worker entry point.
+// Paths follow the original client's endpoint names where one existed (/user/login, /session/state,
+// /arena/scores/list, /shard/scores, /event/brackets ...) so the Windows and 3DS clients can map onto them.
+import { ApiError, Ctx, Env, json, userFromRequest } from "./lib.js";
+import * as user from "./routes/user.js";
+import * as session from "./routes/session.js";
+import * as arena from "./routes/arena.js";
+import * as trading from "./routes/trading.js";
+import * as raid from "./routes/raid.js";
+import * as event from "./routes/event.js";
+
+type Handler = (ctx: Ctx) => Promise<Response>;
+
+// method "*" accepts GET and POST (the original client posted most calls).
+const routes: [string, string, Handler][] = [
+  ["GET", "/", async () => json({ ok: true, name: "pocket-mortys-re-online-api", version: "0.1.0" })],
+  ["GET", "/health", async (ctx) => {
+    await ctx.env.DB.prepare("SELECT 1").first();
+    return json({ ok: true, db: "up", time: Math.floor(Date.now() / 1000) });
+  }],
+
+  ["POST", "/user/register", user.register],
+  ["POST", "/user/login", user.login],
+  ["POST", "/user/logout", user.logout],
+
+  ["*", "/session/state", session.state],
+  ["POST", "/session/owned_morties/upload", session.uploadMortys],
+  ["POST", "/session/owned_morties/lock", session.lockMorty],
+  ["POST", "/session/deck/edit", session.editDeck],
+  ["POST", "/session/avatar", session.setAvatar],
+
+  ["*", "/arena/energy/fetch", arena.energy],
+  ["*", "/arena/events/list", arena.eventsList],
+  ["POST", "/arena/battle/bot", arena.findMatch],
+  ["POST", "/arena/battle/find", arena.findMatch],
+  ["POST", "/arena/battle/report", arena.report],
+  ["*", "/arena/battle/history", arena.history],
+  ["*", "/arena/scores/list", arena.scores],
+  ["*", "/arena/rewards/list", arena.rewardsList],
+  ["*", "/arena/rewards/pending/list", arena.pendingRewards],
+  ["POST", "/arena/rewards/claim", arena.claimRewards],
+
+  ["*", "/trading/config", trading.config],
+  ["POST", "/trading/offer/create", trading.createOffer],
+  ["*", "/trading/offer/list", trading.listOffers],
+  ["*", "/trading/offer/mine", trading.myOffers],
+  ["POST", "/trading/offer/accept", trading.acceptOffer],
+  ["POST", "/trading/offer/cancel", trading.cancelOffer],
+
+  ["*", "/raid/current", raid.current],
+  ["POST", "/raid/attack", raid.attack],
+  ["POST", "/raid/rewards/claim", raid.claim],
+  ["*", "/shard/scores", raid.scores],
+
+  ["*", "/event/check", event.check],
+  ["*", "/event/brackets", event.brackets],
+  ["*", "/event/pendingRewards", event.pendingRewards],
+  ["POST", "/event/claimRewards", event.claimRewards],
+
+  ["POST", "/admin/event/create", event.adminCreateEvent],
+  ["POST", "/admin/raid/create", event.adminCreateRaid],
+];
+
+const CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, POST, OPTIONS",
+  "access-control-allow-headers": "authorization, content-type, x-admin-key",
+};
+
+export default {
+  async fetch(req: Request, env: Env): Promise<Response> {
+    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+    const url = new URL(req.url);
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+    const match = routes.find(([m, p]) => p === path && (m === req.method || (m === "*" && (req.method === "GET" || req.method === "POST"))));
+    if (!match) {
+      const known = routes.some(([, p]) => p === path);
+      return json({ ok: false, error: known ? "method_not_allowed" : "not_found" }, known ? 405 : 404);
+    }
+    try {
+      const ctx: Ctx = { req, env, url, params: {}, user: await userFromRequest(req, env) };
+      return await match[2](ctx);
+    } catch (e) {
+      if (e instanceof ApiError) return json({ ok: false, error: e.code, message: e.message }, e.status);
+      console.error(e);
+      return json({ ok: false, error: "server_error" }, 500);
+    }
+  },
+} satisfies ExportedHandler<Env>;

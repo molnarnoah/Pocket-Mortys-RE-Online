@@ -1,0 +1,149 @@
+// End-to-end smoke test: runs the compiled Worker in Node against an in-memory SQLite database that mimics the
+// D1 API, applies the migrations, and walks through accounts, decks, arena, trading, raids and tournaments.
+// Usage: tsc -p test/tsconfig.json && node test/smoke.mjs
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync, readdirSync } from "node:fs";
+import assert from "node:assert/strict";
+
+const sqlite = new DatabaseSync(":memory:");
+for (const f of readdirSync(new URL("../migrations", import.meta.url)).sort())
+  sqlite.exec(readFileSync(new URL(`../migrations/${f}`, import.meta.url), "utf8"));
+
+// ---- D1 shim ----
+class Stmt {
+  constructor(sql, args = []) { this.sql = sql; this.args = args; }
+  bind(...a) { return new Stmt(this.sql, a.map((v) => (typeof v === "boolean" ? (v ? 1 : 0) : v === undefined ? null : v))); }
+  _run() {
+    const s = sqlite.prepare(this.sql);
+    if (/^\s*(SELECT|WITH)/i.test(this.sql)) return { results: s.all(...this.args), success: true, meta: { changes: 0 } };
+    const r = s.run(...this.args);
+    return { results: [], success: true, meta: { changes: Number(r.changes) } };
+  }
+  async first() { return this._run().results[0] ?? null; }
+  async all() { return this._run(); }
+  async run() { return this._run(); }
+}
+const DB = {
+  prepare: (sql) => new Stmt(sql),
+  async batch(stmts) {
+    sqlite.exec("BEGIN");
+    try { const out = stmts.map((s) => s._run()); sqlite.exec("COMMIT"); return out; }
+    catch (e) { sqlite.exec("ROLLBACK"); throw e; }
+  },
+};
+const env = { DB, SESSION_TTL: "2592000", ARENA_ENERGY_MAX: "5", ARENA_ENERGY_REGEN_MINUTES: "30", ADMIN_KEY: "test-admin" };
+const worker = (await import("../.test-build/src/index.js")).default;
+
+async function call(method, path, bodyObj, token, extraHeaders = {}) {
+  const headers = { "content-type": "application/json", ...extraHeaders };
+  if (token) headers.authorization = `Bearer ${token}`;
+  const res = await worker.fetch(new Request(`https://api.test${path}`, { method, headers, body: bodyObj ? JSON.stringify(bodyObj) : undefined }), env);
+  const data = await res.json();
+  return { status: res.status, ...data };
+}
+const post = (p, b, t, h) => call("POST", p, b ?? {}, t, h);
+const get = (p, t) => call("GET", p, null, t);
+
+let passed = 0;
+const step = (name) => { passed++; console.log(`ok ${passed} - ${name}`); };
+
+// health
+assert.equal((await get("/health")).db, "up"); step("health");
+
+// accounts
+const a = await post("/user/register", { username: "rick_c137", password: "wubbalubba", platform: "windows" });
+assert.equal(a.status, 201); assert.ok(a.token);
+const b = await post("/user/register", { username: "morty_3ds", password: "aw-geez-rick", platform: "3ds" });
+assert.equal(b.status, 201);
+assert.equal((await post("/user/register", { username: "RICK_C137", password: "whatever123" })).error, "username_taken");
+assert.equal((await post("/user/login", { username: "rick_c137", password: "nope" })).status, 401);
+const login = await post("/user/login", { username: "rick_c137", password: "wubbalubba" });
+assert.ok(login.token); step("register / login / duplicate / bad password");
+const A = login.token, B = b.token;
+assert.equal((await get("/session/state")).status, 401); step("auth required");
+
+// mortys + decks
+const upA = await post("/session/owned_morties/upload", { mortys: [
+  { mortyId: "MortyDefault", level: 10, data: { attacks: ["AttackPunch"] } },
+  { mortyId: "MortyCopper", level: 12 },
+  { mortyId: "MortyGolden", level: 15 },
+] }, A);
+assert.equal(upA.ids.length, 3);
+const upB = await post("/session/owned_morties/upload", { mortys: [
+  { mortyId: "MortyHammerhead", level: 11 }, { mortyId: "MortyCopper", level: 20 },
+] }, B);
+assert.ok((await post("/session/deck/edit", { slot: 0, mortyIds: [upA.ids[0], upA.ids[1]], active: true }, A)).ok);
+assert.ok((await post("/session/deck/edit", { slot: 0, mortyIds: [upB.ids[0]], active: true }, B)).ok);
+assert.equal((await post("/session/deck/edit", { slot: 0, mortyIds: [upB.ids[0]] }, A)).error, "not_owned");
+const st = await get("/session/state", A);
+assert.equal(st.ownedMortys.length, 3); assert.deepEqual(st.decks[0].mortyIds, [upA.ids[0], upA.ids[1]]);
+step("upload Mortys, edit decks, ownership check, state");
+
+// arena
+const en = await get("/arena/energy/fetch", A); assert.equal(en.energy, 5);
+const match = await post("/arena/battle/find", {}, A);
+assert.ok(match.matchId); assert.equal(match.isBot, false); assert.equal(match.opponent.username, "morty_3ds");
+assert.equal(match.opponentDeck[0].mortyId, "MortyHammerhead");
+const rep = await post("/arena/battle/report", { matchId: match.matchId, result: "win" }, A);
+assert.equal(rep.ratingDelta, 16); assert.equal(rep.rating, 1016);
+assert.equal((await post("/arena/battle/report", { matchId: match.matchId, result: "win" }, A)).error, "already_reported");
+assert.equal((await get("/arena/energy/fetch", A)).energy, 4);
+const board = await get("/arena/scores/list", A);
+assert.equal(board.entries[0].username, "rick_c137"); assert.equal(board.me.rank, 1);
+const pend = await get("/arena/rewards/pending/list", A); assert.equal(pend.rewards.length, 1);
+const cl = await post("/arena/rewards/claim", {}, A); assert.equal(cl.coins, 50);
+assert.equal((await post("/arena/rewards/claim", {}, A)).coins, 0);
+step("arena matchmaking vs real deck, report once, Elo, leaderboard, rewards");
+for (let i = 0; i < 4; i++) assert.ok((await post("/arena/battle/find", {}, A)).matchId);
+assert.equal((await post("/arena/battle/find", {}, A)).error, "no_energy"); step("arena energy limit");
+
+// trading
+const offer = await post("/trading/offer/create", { ownedMortyId: upA.ids[2], wantedMortyId: "MortyCopper", minLevel: 15 }, A);
+assert.ok(offer.offerId);
+assert.equal((await post("/trading/offer/create", { ownedMortyId: upA.ids[0] }, A)).error, "in_deck");
+const list = await get("/trading/offer/list?wantedMortyId=MortyCopper", B);
+assert.equal(list.offers.length, 1); assert.equal(list.offers[0].offered.mortyId, "MortyGolden");
+assert.equal((await post("/trading/offer/accept", { offerId: offer.offerId, ownedMortyId: upB.ids[0] }, B)).error, "not_wanted");
+const acc = await post("/trading/offer/accept", { offerId: offer.offerId, ownedMortyId: upB.ids[1] }, B);
+assert.ok(acc.ok);
+const stA = await get("/session/state", A), stB = await get("/session/state", B);
+assert.ok(stA.ownedMortys.some((m) => m.mortyId === "MortyCopper" && m.level === 20));
+assert.ok(stB.ownedMortys.some((m) => m.mortyId === "MortyGolden"));
+assert.ok(!stA.ownedMortys.some((m) => m.mortyId === "MortyGolden"));
+assert.equal((await post("/trading/offer/accept", { offerId: offer.offerId, ownedMortyId: upB.ids[0] }, B)).status, 404);
+step("trade offer create / browse / accept swaps owners / no double accept");
+
+// raids
+const t = Math.floor(Date.now() / 1000);
+assert.equal((await post("/admin/raid/create", { bossMortyId: "MortyEvil", bossLevel: 50, maxHp: 6000, startsAt: t - 10, endsAt: t + 3600 })).status, 403);
+const raid = await post("/admin/raid/create", { bossMortyId: "MortyEvil", bossLevel: 50, maxHp: 6000, startsAt: t - 10, endsAt: t + 3600 }, null, { "x-admin-key": "test-admin" });
+assert.ok(raid.id);
+const cur = await get("/raid/current", A); assert.equal(cur.raid.hp, 6000);
+await post("/raid/attack", { raidId: raid.id, damage: 4000 }, A);
+const hit = await post("/raid/attack", { raidId: raid.id, damage: 2500 }, B);
+assert.equal(hit.raid.hp, 0); assert.equal(hit.raid.defeated, true);
+const sb = await get(`/shard/scores?raidId=${raid.id}`, A);
+assert.equal(sb.entries[0].username, "rick_c137");
+const rc = await post("/raid/rewards/claim", { raidId: raid.id }, A);
+assert.equal(rc.coupons, 1); assert.ok(rc.coins > 100);
+assert.equal((await post("/raid/rewards/claim", { raidId: raid.id }, A)).error, "already_claimed");
+step("raid create (admin only), shared HP, leaderboard, rewards once");
+
+// tournaments
+const ev = await post("/admin/event/create", { name: "Blips Cup", startsAt: t - 10, endsAt: t + 3600 }, null, { "x-admin-key": "test-admin" });
+assert.ok(ev.id);
+assert.equal((await get("/event/check", A)).active.length, 1);
+sqlite.prepare("UPDATE users SET arena_energy = 5 WHERE username = 'morty_3ds'").run();
+const mB = await post("/arena/battle/find", {}, B);
+assert.equal((await post("/arena/battle/report", { matchId: mB.matchId, result: "win" }, B)).ok, true);
+const br = await get(`/event/brackets?eventId=${ev.id}`, B);
+assert.equal(br.entries[0].username, "morty_3ds"); assert.equal(br.entries[0].score, 3);
+sqlite.prepare("UPDATE tournaments SET ends_at = ? WHERE id = ?").run(t - 1, ev.id);
+const er = await get("/event/pendingRewards", B); assert.equal(er.rewards[0].rank, 1);
+const ec = await post("/event/claimRewards", {}, B); assert.equal(ec.coins, 1000);
+assert.equal((await post("/event/claimRewards", {}, B)).coins, 0);
+step("tournament ladder fed by arena, standings, end-of-event rewards once");
+
+assert.equal((await get("/nope")).status, 404);
+assert.equal((await get("/user/login")).status, 405); step("404 / 405");
+console.log(`\nall ${passed} checks passed`);

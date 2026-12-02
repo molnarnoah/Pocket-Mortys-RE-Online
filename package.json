@@ -1,0 +1,20 @@
+{
+  "name": "pocket-mortys-re-online-api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Online backend (Cloudflare Worker + D1) for the Pocket Mortys RE fan port: accounts, decks, arena PvP, trading, raids and tournaments.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply pocket-mortys-re-online-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply pocket-mortys-re-online-db --remote",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc -p test/tsconfig.json && node --no-warnings test/smoke.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20241205.0",
+    "typescript": "^5.6.0",
+    "wrangler": "^3.95.0"
+  }
+}
