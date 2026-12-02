@@ -38,6 +38,13 @@ export class ApiError extends Error {
 
 export const now = () => Math.floor(Date.now() / 1000);
 
+// Numeric settings from [vars]; the defaults apply when a variable isn't set (e.g. a dashboard-only deploy).
+const DEFAULTS = { SESSION_TTL: 2592000, ARENA_ENERGY_MAX: 5, ARENA_ENERGY_REGEN_MINUTES: 30 } as const;
+export function setting(env: Env, key: keyof typeof DEFAULTS): number {
+  const v = parseInt(String((env as any)[key] ?? ""), 10);
+  return Number.isFinite(v) && v > 0 ? v : DEFAULTS[key];
+}
+
 export function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
     status,
@@ -123,7 +130,7 @@ export async function createSession(env: Env, userId: string, platform: string):
   await env.DB.prepare(
     "INSERT INTO sessions (token_hash, user_id, platform, created_at, expires_at) VALUES (?, ?, ?, ?, ?)"
   )
-    .bind(await sha256(token), userId, platform, t, t + parseInt(env.SESSION_TTL, 10))
+    .bind(await sha256(token), userId, platform, t, t + setting(env, "SESSION_TTL"))
     .run();
   return token;
 }

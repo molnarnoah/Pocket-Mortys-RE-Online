@@ -1,5 +1,5 @@
 // /user/register, /user/login - accounts with username + password; returns a bearer token.
-import { ApiError, Ctx, body, createSession, hashPassword, json, now, publicUser, randomId, str, verifyPassword, User } from "../lib.js";
+import { ApiError, Ctx, body, createSession, hashPassword, json, now, publicUser, randomId, setting, str, verifyPassword, User } from "../lib.js";
 
 const USERNAME = /^[A-Za-z0-9_\-]{3,20}$/;
 
@@ -19,7 +19,7 @@ export async function register(ctx: Ctx): Promise<Response> {
       `INSERT INTO users (id, username, password_hash, arena_energy, energy_updated, created_at, last_seen)
        VALUES (?, ?, ?, ?, ?, ?, ?)`
     )
-      .bind(id, username, await hashPassword(password), parseInt(ctx.env.ARENA_ENERGY_MAX, 10), t, t, t)
+      .bind(id, username, await hashPassword(password), setting(ctx.env, "ARENA_ENERGY_MAX"), t, t, t)
       .run();
   } catch (e) {
     if (String(e).includes("UNIQUE")) throw new ApiError(409, "username_taken", "That username is taken.");

@@ -1,13 +1,13 @@
 // /arena/* - ranked PvP. The server hands out a match (a real player's active deck, or a bot deck when nobody
 // fits), the client plays it against that team, and reports the result once. Rating is Elo.
-import { ApiError, Ctx, Env, User, body, json, now, ok, randomId, requireUser, str } from "../lib.js";
+import { ApiError, Ctx, Env, User, body, json, now, ok, randomId, requireUser, setting, str } from "../lib.js";
 
 const BOT_MORTYS = ["MortyDefault", "MortyMcPicklemorty", "MortyCopper", "MortyGolden", "MortyHammerhead", "MortyRaisedByWolves"];
 
 // Energy regenerates one point per ARENA_ENERGY_REGEN_MINUTES up to ARENA_ENERGY_MAX.
 export function currentEnergy(env: Env, u: User, t = now()): { energy: number; updated: number; nextIn: number } {
-  const max = parseInt(env.ARENA_ENERGY_MAX, 10);
-  const step = parseInt(env.ARENA_ENERGY_REGEN_MINUTES, 10) * 60;
+  const max = setting(env, "ARENA_ENERGY_MAX");
+  const step = setting(env, "ARENA_ENERGY_REGEN_MINUTES") * 60;
   if (u.arena_energy >= max) return { energy: max, updated: t, nextIn: 0 };
   const gained = Math.floor((t - u.energy_updated) / step);
   const energy = Math.min(max, u.arena_energy + gained);
@@ -18,7 +18,7 @@ export function currentEnergy(env: Env, u: User, t = now()): { energy: number; u
 export async function energy(ctx: Ctx): Promise<Response> {
   const u = requireUser(ctx);
   const e = currentEnergy(ctx.env, u);
-  return ok({ energy: e.energy, max: parseInt(ctx.env.ARENA_ENERGY_MAX, 10), nextPointInSeconds: e.nextIn });
+  return ok({ energy: e.energy, max: setting(ctx.env, "ARENA_ENERGY_MAX"), nextPointInSeconds: e.nextIn });
 }
 
 export async function eventsList(ctx: Ctx): Promise<Response> {

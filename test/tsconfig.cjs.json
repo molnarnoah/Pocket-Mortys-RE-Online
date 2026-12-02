@@ -1,4 +1,10 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "module": "CommonJS", "moduleResolution": "Node", "outDir": "../.cjs-build", "ignoreDeprecations": "6.0" }
+  "compilerOptions": {
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "outDir": "../.cjs-build",
+    "ignoreDeprecations": "6.0",
+    "removeComments": true
+  }
 }
