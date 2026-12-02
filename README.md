@@ -111,3 +111,19 @@ clients/unity/        C# client for the Windows port
 - Hook the Windows port's multiplayer screens (arena, trade kiosk, raid, tournament) to `PMOnlineClient`.
 - 3DS client (libctru `httpc`, HTTPS) using the same endpoints.
 - Server-side battle validation, friends, live battle rooms (Durable Objects).
+
+## Original-client protocol (`/pm`)
+
+The original game's multiplayer API, rebuilt from the decompile, is served under `/pm` so the ported original
+screens can talk to this server unchanged. `docs/original-protocol.md` lists every call the client makes (97) and
+which ones are implemented.
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/pm/user/register` | `{username, player_avatar_ids}` -> `{secret, player_id, username, player_avatar_id}` |
+| POST | `/pm/user/link` | Bearer token of a normal account -> a `secret` for the original screens |
+| POST | `/pm/user/login` | `{secret, consent_identifier}` -> `{session_url}` |
+| GET | `/pm/session/events` | server-sent events: `session_start`, then keep-alives |
+| POST | `/pm/session/ping` | keeps the session alive |
+| POST | `/pm/session/state` | `{session_id, state}` |
+| POST | `/pm/session/player-details` | identity, currency, Mortys, decks (more fields as screens are ported) |

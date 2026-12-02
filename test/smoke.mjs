@@ -157,6 +157,28 @@ assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM owned_mortys o JOIN users
 assert.ok((await get("/session/state", A)).ok);
 step("delete account: password check, cascade, others unaffected");
 
+// original-client protocol (/pm)
+const pr = await post("/pm/user/register", { username: "squanchy_pm", player_avatar_ids: ["PlayerAvatarSquanchy"] });
+assert.ok(pr.secret && pr.player_id); assert.equal(pr.player_avatar_id, "PlayerAvatarSquanchy");
+assert.equal((await post("/pm/user/register", { username: "squanchy_pm", player_avatar_ids: [] })).error.code, "USERNAME_TAKEN");
+assert.equal((await post("/pm/user/login", { secret: "x".repeat(40), consent_identifier: "" })).error.code, "INVALID_SECRET");
+const pl = await post("/pm/user/login", { secret: pr.secret, consent_identifier: "" });
+const sid = new URL(pl.session_url).searchParams.get("session_id"); assert.ok(sid);
+const es = await worker.fetch(new Request(pl.session_url), env);
+assert.equal(es.headers.get("content-type"), "text/event-stream");
+const reader = es.body.getReader(); const first = new TextDecoder().decode((await reader.read()).value); await reader.cancel();
+assert.match(first, /^event: session_start\ndata: /);
+const start = JSON.parse(first.split("data: ")[1]); assert.equal(start.session_id, sid); assert.ok(start.ping_url.endsWith("/pm/session/ping"));
+assert.equal((await post("/pm/session/ping", { session_id: sid })).status, 200);
+assert.equal((await post("/pm/session/state", { session_id: sid, state: "WORLD" })).status, 200);
+const pd = await post("/pm/session/player-details", { session_id: sid, include: [] });
+assert.equal(pd.username, "squanchy_pm"); assert.equal(pd.decks.length, 1);
+assert.equal((await post("/pm/session/player-details", { session_id: "nope-nope-nope" })).error.code, "INVALID_SESSION");
+const lk = await post("/pm/user/link", {}, A); assert.ok(lk.secret);
+const pl2 = await post("/pm/user/login", { secret: lk.secret, consent_identifier: "" }); assert.ok(pl2.session_url);
+assert.equal((await post("/pm/arena/unknown", {})).error.code, "NOT_IMPLEMENTED");
+step("original protocol: register (secret), login -> event stream session_start, ping, state, details, link");
+
 assert.equal((await get("/nope")).status, 404);
 assert.equal((await get("/user/login")).status, 405); step("404 / 405");
 console.log(`\nall ${passed} checks passed`);

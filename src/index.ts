@@ -8,6 +8,7 @@ import * as arena from "./routes/arena.js";
 import * as trading from "./routes/trading.js";
 import * as raid from "./routes/raid.js";
 import * as event from "./routes/event.js";
+import * as pm from "./routes/pm.js";
 
 type Handler = (ctx: Ctx) => Promise<Response>;
 
@@ -61,6 +62,15 @@ const routes: [string, string, Handler][] = [
 
   ["POST", "/admin/event/create", event.adminCreateEvent],
   ["POST", "/admin/raid/create", event.adminCreateRaid],
+
+  // Original-client protocol (see src/routes/pm.ts and docs/original-protocol.md).
+  ["POST", "/pm/user/register", pm.register],
+  ["POST", "/pm/user/login", pm.login],
+  ["POST", "/pm/user/link", pm.link],
+  ["GET", "/pm/session/events", pm.events],
+  ["*", "/pm/session/ping", pm.ping],
+  ["POST", "/pm/session/state", pm.state],
+  ["POST", "/pm/session/player-details", pm.playerDetails],
 ];
 
 const CORS = {
@@ -77,13 +87,18 @@ export default {
     const match = routes.find(([m, p]) => p === path && (m === req.method || (m === "*" && (req.method === "GET" || req.method === "POST"))));
     if (!match) {
       const known = routes.some(([, p]) => p === path);
+      if (path.startsWith("/pm/")) return json({ error: { code: known ? "METHOD_NOT_ALLOWED" : "NOT_IMPLEMENTED" } }, known ? 405 : 404);
       return json({ ok: false, error: known ? "method_not_allowed" : "not_found" }, known ? 405 : 404);
     }
     try {
       const ctx: Ctx = { req, env, url, params: {}, user: await userFromRequest(req, env) };
       return await match[2](ctx);
     } catch (e) {
-      if (e instanceof ApiError) return json({ ok: false, error: e.code, message: e.message }, e.status);
+      if (e instanceof ApiError) {
+        // The original client parses {"error": {"code": ...}}.
+        if (path.startsWith("/pm/")) return json({ error: { code: e.code, message: e.message } }, e.status);
+        return json({ ok: false, error: e.code, message: e.message }, e.status);
+      }
       console.error(e);
       return json({ ok: false, error: "server_error" }, 500);
     }

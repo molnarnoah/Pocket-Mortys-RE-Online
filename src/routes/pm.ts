@@ -1,0 +1,168 @@
+// The original Pocket Mortys multiplayer protocol, served under /pm so the ported original client can point
+// NetworkDefs.GAME_ENDPOINT at "<worker>/pm" instead of https://{shard}.game.bps-pmnet.com.
+//
+// What the original client does (from the libil2cpp decompile, see docs/original-protocol.md):
+//   POST /user/register {username, player_avatar_ids}  -> {secret, player_id, username, player_avatar_id}
+//   POST /user/login    {secret, consent_identifier}   -> {session_url}
+//   GET  <session_url>  (server-sent events)           -> event "session_start": {session_id, ping_url,
+//                                                          ping_interval, keep_alive, worlds}
+//   every other call: POST JSON with session_id in the body.
+// Errors are {"error": {"code": "<ENUM_NAME>"}} with the code taken from the calling API's error enum.
+import { ApiError, Ctx, Env, User, body, hashPassword, json, now, randomId, setting, sha256 } from "../lib.js";
+
+const USERNAME = /^[A-Za-z0-9_\-]{3,20}$/;
+const PING_INTERVAL = 30;   // seconds between client pings
+const KEEP_ALIVE = 90;      // the client drops the session after this long without a server keep-alive
+const SESSION_TTL = 6 * 3600;
+
+// Original error shape.
+export function pmError(code: string, status = 400): Response {
+  return json({ error: { code } }, status);
+}
+
+async function sessionUser(env: Env, sessionId: unknown): Promise<User | null> {
+  if (typeof sessionId !== "string" || sessionId.length < 8 || sessionId.length > 80) return null;
+  const row = await env.DB.prepare(
+    `SELECT u.* FROM pm_sessions s JOIN users u ON u.id = s.user_id WHERE s.session_id = ? AND s.expires_at > ?`
+  ).bind(sessionId, now()).first<User & { password_hash?: string }>();
+  if (!row) return null;
+  delete row.password_hash;
+  return row;
+}
+
+export async function requireSession(ctx: Ctx): Promise<{ user: User; sessionId: string; b: Record<string, unknown> }> {
+  const b = await body<Record<string, unknown>>(ctx);
+  const sessionId = (b.session_id ?? ctx.url.searchParams.get("session_id")) as string;
+  const user = await sessionUser(ctx.env, sessionId);
+  if (!user) throw new ApiError(401, "INVALID_SESSION", "Session expired; log in again.");
+  return { user, sessionId, b };
+}
+
+async function issueSecret(env: Env, userId: string): Promise<string> {
+  const secret = randomId(32);
+  await env.DB.prepare("INSERT INTO pm_secrets (secret_hash, user_id, created_at) VALUES (?, ?, ?)")
+    .bind(await sha256(secret), userId, now()).run();
+  return secret;
+}
+
+// POST /pm/user/register {username, player_avatar_ids: [..]}
+export async function register(ctx: Ctx): Promise<Response> {
+  const b = await body<{ username?: unknown; player_avatar_ids?: unknown }>(ctx);
+  const username = typeof b.username === "string" ? b.username.trim() : "";
+  if (!USERNAME.test(username)) return pmError("INVALID_USERNAME");
+  const avatars = Array.isArray(b.player_avatar_ids) ? b.player_avatar_ids.filter((a): a is string => typeof a === "string") : [];
+  const avatar = avatars[0] ?? "PlayerAvatarRick";
+  const t = now();
+  const id = randomId();
+  try {
+    // No password on this path: the secret is the credential. The hash below can never match a login.
+    await ctx.env.DB.prepare(
+      `INSERT INTO users (id, username, password_hash, avatar_id, arena_energy, energy_updated, created_at, last_seen)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(id, username, await hashPassword(randomId(32)), avatar, setting(ctx.env, "ARENA_ENERGY_MAX"), t, t, t).run();
+  } catch (e) {
+    if (String(e).includes("UNIQUE")) return pmError("USERNAME_TAKEN", 409);
+    throw e;
+  }
+  await ctx.env.DB.prepare("INSERT INTO decks (user_id, slot, morty_ids, is_active) VALUES (?, 0, '[]', 1)").bind(id).run();
+  const secret = await issueSecret(ctx.env, id);
+  return json({ secret, player_id: id, username, player_avatar_id: avatar });
+}
+
+// POST /pm/user/link (Authorization: Bearer <RE token>) -> {secret}: lets an account made with a password on the
+// main API sign in from the original multiplayer screens too.
+export async function link(ctx: Ctx): Promise<Response> {
+  if (!ctx.user) throw new ApiError(401, "unauthorized", "Log in first.");
+  return json({ secret: await issueSecret(ctx.env, ctx.user.id), player_id: ctx.user.id, username: ctx.user.username, player_avatar_id: ctx.user.avatar_id });
+}
+
+// POST /pm/user/login {secret, consent_identifier} -> {session_url}
+export async function login(ctx: Ctx): Promise<Response> {
+  const b = await body<{ secret?: unknown }>(ctx);
+  if (typeof b.secret !== "string" || b.secret.length < 16 || b.secret.length > 128) return pmError("INVALID_SECRET", 401);
+  const row = await ctx.env.DB.prepare("SELECT user_id FROM pm_secrets WHERE secret_hash = ?")
+    .bind(await sha256(b.secret)).first<{ user_id: string }>();
+  if (!row) return pmError("INVALID_SECRET", 401);
+  const t = now();
+  const sessionId = randomId(24);
+  // One live session per player, like the original (a new login ends the old one).
+  await ctx.env.DB.prepare("DELETE FROM pm_sessions WHERE user_id = ?").bind(row.user_id).run();
+  await ctx.env.DB.prepare(
+    "INSERT INTO pm_sessions (session_id, user_id, created_at, last_ping, expires_at) VALUES (?, ?, ?, ?, ?)"
+  ).bind(sessionId, row.user_id, t, t, t + SESSION_TTL).run();
+  await ctx.env.DB.prepare("UPDATE users SET last_seen = ? WHERE id = ?").bind(t, row.user_id).run();
+  const base = `${ctx.url.origin}/pm`;
+  return json({ session_url: `${base}/session/events?session_id=${sessionId}` });
+}
+
+// GET /pm/session/events?session_id=..  Server-sent events: session_start, then comment keep-alives.
+export async function events(ctx: Ctx): Promise<Response> {
+  const sessionId = ctx.url.searchParams.get("session_id") ?? "";
+  const user = await sessionUser(ctx.env, sessionId);
+  if (!user) return pmError("INVALID_SESSION", 401);
+  const base = `${ctx.url.origin}/pm`;
+  const start = {
+    session_id: sessionId,
+    ping_url: `${base}/session/ping`,
+    ping_interval: PING_INTERVAL,
+    keep_alive: KEEP_ALIVE,
+    worlds: [] as Record<string, unknown>[],
+  };
+  const enc = new TextEncoder();
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(enc.encode(`event: session_start\ndata: ${JSON.stringify(start)}\n\n`));
+      timer = setInterval(() => {
+        try { controller.enqueue(enc.encode(`: keep-alive ${now()}\n\n`)); } catch { clearInterval(timer); }
+      }, (KEEP_ALIVE / 3) * 1000);
+    },
+    cancel() { if (timer) clearInterval(timer); },
+  });
+  return new Response(stream, {
+    headers: { "content-type": "text/event-stream", "cache-control": "no-cache", "access-control-allow-origin": "*" },
+  });
+}
+
+// POST /pm/session/ping {session_id}
+export async function ping(ctx: Ctx): Promise<Response> {
+  const { sessionId } = await requireSession(ctx);
+  const t = now();
+  await ctx.env.DB.prepare("UPDATE pm_sessions SET last_ping = ?, expires_at = ? WHERE session_id = ?")
+    .bind(t, t + SESSION_TTL, sessionId).run();
+  return json({});
+}
+
+// POST /pm/session/state {session_id, state}
+export async function state(ctx: Ctx): Promise<Response> {
+  const { sessionId, b } = await requireSession(ctx);
+  const st = typeof b.state === "string" ? b.state.slice(0, 32) : "DEFAULT";
+  await ctx.env.DB.prepare("UPDATE pm_sessions SET state = ? WHERE session_id = ?").bind(st, sessionId).run();
+  return json({});
+}
+
+// POST /pm/session/player-details {session_id, include: [..]}
+// First pass: identity, currency, owned Mortys and decks from the shared tables. The full original shape
+// (items, avatars, mortydex, morty_slots, tags, attacks, shiny_potion, challenges) is filled in as the matching
+// client classes are ported.
+export async function playerDetails(ctx: Ctx): Promise<Response> {
+  const { user } = await requireSession(ctx);
+  const mortys = await ctx.env.DB.prepare("SELECT id, morty_id, level, xp, data, locked FROM owned_mortys WHERE user_id = ?")
+    .bind(user.id).all<{ id: string; morty_id: string; level: number; xp: number; data: string; locked: number }>();
+  const decks = await ctx.env.DB.prepare("SELECT slot, morty_ids, is_active FROM decks WHERE user_id = ? ORDER BY slot")
+    .bind(user.id).all<{ slot: number; morty_ids: string; is_active: number }>();
+  return json({
+    player_id: user.id,
+    username: user.username,
+    player_avatar_id: user.avatar_id,
+    currency: { coins: user.coins, coupons: user.coupons },
+    morties: (mortys.results ?? []).map((m) => ({
+      owned_morty_id: m.id, morty_id: m.morty_id, level: m.level, xp: m.xp, is_locked: !!m.locked, ...safeJson(m.data),
+    })),
+    decks: (decks.results ?? []).map((d) => ({ deck_id: d.slot, owned_morty_ids: safeJson(d.morty_ids, []), is_active: !!d.is_active })),
+  });
+}
+
+function safeJson(s: string, fallback: unknown = {}): any {
+  try { return JSON.parse(s); } catch { return fallback; }
+}
