@@ -15,6 +15,19 @@ const PING_INTERVAL = 30;   // seconds between client pings
 const KEEP_ALIVE = 90;      // the client drops the session after this long without a server keep-alive
 const SESSION_TTL = 6 * 3600;
 
+// The multiplayer dimensions (MPWorldDefs.SetUp reads world_id and player_level {min, max}). The original level
+// bands came from the live servers; these are the port's defaults.
+const WORLDS = [
+  { world_id: "1", player_level: { min: 1, max: 10 } },
+  { world_id: "2", player_level: { min: 5, max: 20 } },
+  { world_id: "3", player_level: { min: 10, max: 30 } },
+  { world_id: "4", player_level: { min: 20, max: 40 } },
+  { world_id: "5", player_level: { min: 30, max: 50 } },
+  { world_id: "6", player_level: { min: 40, max: 60 } },
+  { world_id: "7", player_level: { min: 50, max: 100 } },
+];
+const ROOM_ACTIVE = 120; // a session counts as present in its room if it pinged within this many seconds
+
 // Original error shape.
 export function pmError(code: string, status = 400): Response {
   return json({ error: { code } }, status);
@@ -106,7 +119,7 @@ export async function events(ctx: Ctx): Promise<Response> {
     ping_url: `${base}/session/ping`,
     ping_interval: PING_INTERVAL,
     keep_alive: KEEP_ALIVE,
-    worlds: [] as Record<string, unknown>[],
+    worlds: WORLDS,
   };
   const enc = new TextEncoder();
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -165,4 +178,30 @@ export async function playerDetails(ctx: Ctx): Promise<Response> {
 
 function safeJson(s: string, fallback: unknown = {}): any {
   try { return JSON.parse(s); } catch { return fallback; }
+}
+
+// POST /pm/session/join-room {session_id, world_id} -> RoomJoinedResponse. One shared room per world for now; the
+// other players present are listed in users. Position sync (the original's UDP room) isn't available on Workers,
+// so room_udp_host is empty.
+export async function joinRoom(ctx: Ctx): Promise<Response> {
+  const { user, sessionId, b } = await requireSession(ctx);
+  const worldId = typeof b.world_id === "string" ? b.world_id : String(b.world_id ?? "");
+  if (!WORLDS.some((w) => w.world_id === worldId)) return pmError("FAILED");
+  await ctx.env.DB.prepare("UPDATE pm_sessions SET world_id = ?, state = 'WORLD', last_ping = ? WHERE session_id = ?")
+    .bind(worldId, now(), sessionId).run();
+  const others = await ctx.env.DB.prepare(
+    `SELECT u.id, u.username, u.avatar_id FROM pm_sessions s JOIN users u ON u.id = s.user_id
+     WHERE s.world_id = ? AND s.user_id != ? AND s.last_ping > ? ORDER BY s.last_ping DESC LIMIT 30`
+  ).bind(worldId, user.id, now() - ROOM_ACTIVE).all<{ id: string; username: string; avatar_id: string }>();
+  return json({
+    room_id: `world-${worldId}`,
+    room_udp_host: "",
+    room_udp_port: 0,
+    world_id: worldId,
+    users: (others.results ?? []).map((o) => ({ player_id: o.id, username: o.username, player_avatar_id: o.avatar_id })),
+    bots: [],
+    wild_morties: [],
+    pickups: [],
+    incentive: {},
+  });
 }

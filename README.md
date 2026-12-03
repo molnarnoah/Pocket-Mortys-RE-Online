@@ -127,3 +127,4 @@ which ones are implemented.
 | POST | `/pm/session/ping` | keeps the session alive |
 | POST | `/pm/session/state` | `{session_id, state}` |
 | POST | `/pm/session/player-details` | identity, currency, Mortys, decks (more fields as screens are ported) |
+| POST | `/pm/session/join-room` | `{session_id, world_id}` -> room with the other players in that world (no UDP position sync yet) |

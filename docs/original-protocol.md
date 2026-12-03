@@ -109,7 +109,7 @@ The RE Online Worker serves this protocol under `/pm`. Status: **done** = implem
 | NetworkPromotionAPI | RequestLimtedTimePromotionsData | `/promos/active` |  | |
 | NetworkRoomAPI | Disconnected | `/session/leave-room` | session_id | |
 | NetworkRoomAPI | Leave | `/session/leave-room` | session_id | |
-| NetworkRoomAPI | Join | `/session/join-room` | session_id, world_id | |
+| NetworkRoomAPI | Join | `/session/join-room` | session_id, world_id | done |
 | NetworkRoomAPI | RequestEventCheck | `/event/check` | session_id | |
 | NetworkRoomAPI | Unpause | `/session/room-details` | session_id | |
 | NetworkRoomAPI | RequestPickupCollect | `/session/collect-pickup` | session_id, pickup_id | |

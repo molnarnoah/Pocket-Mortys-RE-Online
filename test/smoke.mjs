@@ -174,10 +174,17 @@ assert.equal((await post("/pm/session/state", { session_id: sid, state: "WORLD" 
 const pd = await post("/pm/session/player-details", { session_id: sid, include: [] });
 assert.equal(pd.username, "squanchy_pm"); assert.equal(pd.decks.length, 1);
 assert.equal((await post("/pm/session/player-details", { session_id: "nope-nope-nope" })).error.code, "SESSION_NOT_FOUND");
+assert.equal(start.worlds.length, 7); assert.equal(start.worlds[0].world_id, "1");
+const jr = await post("/pm/session/join-room", { session_id: sid, world_id: "1" });
+assert.equal(jr.world_id, "1"); assert.equal(jr.room_id, "world-1"); assert.deepEqual(jr.users, []);
+assert.equal((await post("/pm/session/join-room", { session_id: sid, world_id: "99" })).error.code, "FAILED");
 const lk = await post("/pm/user/link", {}, A); assert.ok(lk.secret);
 const pl2 = await post("/pm/user/login", { secret: lk.secret, consent_identifier: "" }); assert.ok(pl2.session_url);
+const sid2 = new URL(pl2.session_url).searchParams.get("session_id");
+const jr2 = await post("/pm/session/join-room", { session_id: sid2, world_id: "1" });
+assert.equal(jr2.users.length, 1); assert.equal(jr2.users[0].username, "squanchy_pm");
 assert.equal((await post("/pm/arena/unknown", {})).error.code, "NOT_IMPLEMENTED");
-step("original protocol: register (secret), login -> event stream session_start, ping, state, details, link");
+step("original protocol: register, login -> session_start (7 worlds), ping, state, details, join-room (sees others), link");
 
 assert.equal((await get("/nope")).status, 404);
 assert.equal((await get("/user/login")).status, 405); step("404 / 405");

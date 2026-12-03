@@ -71,6 +71,7 @@ const routes: [string, string, Handler][] = [
   ["*", "/pm/session/ping", pm.ping],
   ["POST", "/pm/session/state", pm.state],
   ["POST", "/pm/session/player-details", pm.playerDetails],
+  ["POST", "/pm/session/join-room", pm.joinRoom],
 ];
 
 const CORS = {
