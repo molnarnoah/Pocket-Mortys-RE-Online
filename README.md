@@ -126,7 +126,7 @@ which ones are implemented.
 | GET | `/pm/session/events` | server-sent events: `session_start`, then keep-alives |
 | POST | `/pm/session/ping` | keeps the session alive |
 | POST | `/pm/session/state` | `{session_id, state}` |
-| POST | `/pm/session/player-details` | identity, currency, Mortys, decks (more fields as screens are ported) |
+| POST | `/pm/session/player-details` | the original MPPlayerData shape: level/XP (port level curve), currencies, decks, Mortys, avatars, tags |
 | POST | `/pm/session/join-room` | `{session_id, world_id}` -> room with the other players in that world |
 | POST | `/pm/session/position` | `{session_id, x, z, direction}` - the player's tile (stands in for the original's UDP room sync) |
 | POST | `/pm/session/room-users` | `{session_id}` -> the other players in the room with their tiles |

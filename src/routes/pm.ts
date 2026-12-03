@@ -154,25 +154,51 @@ export async function state(ctx: Ctx): Promise<Response> {
   return json({});
 }
 
-// POST /pm/session/player-details {session_id, include: [..]}
-// First pass: identity, currency, owned Mortys and decks from the shared tables. The full original shape
-// (items, avatars, mortydex, morty_slots, tags, attacks, shiny_potion, challenges) is filled in as the matching
-// client classes are ported.
+// Multiplayer level curve (port default; the original's came from the live servers): reaching level n takes
+// 50 * n * (n - 1) XP, so level 2 at 100, 3 at 300, 4 at 600, ...
+export function levelForXp(xp: number): { level: number; lower: number; upper: number } {
+  let level = 1;
+  while (50 * (level + 1) * level <= xp && level < 100) level++;
+  return { level, lower: 50 * level * (level - 1), upper: 50 * (level + 1) * level };
+}
+
+// POST /pm/session/player-details {session_id, include: [..]} in the original's shape (MPPlayerData.SetFromDict
+// and MPUserData.SetFromDict): player_id, username, level, streak, player_avatar_id, xp / xp_lower / xp_upper,
+// coins, coupons, permits, decks [{deck_id, owned_morty_ids}], active_deck_id, decks_owned, morty_slots,
+// owned_avatars, tags, and the owned Mortys.
 export async function playerDetails(ctx: Ctx): Promise<Response> {
   const { user } = await requireSession(ctx);
+  const extra = await ctx.env.DB.prepare("SELECT mp_xp, mp_streak FROM users WHERE id = ?").bind(user.id).first<{ mp_xp: number; mp_streak: number }>();
+  const xp = extra?.mp_xp ?? 0;
+  const lv = levelForXp(xp);
   const mortys = await ctx.env.DB.prepare("SELECT id, morty_id, level, xp, data, locked FROM owned_mortys WHERE user_id = ?")
     .bind(user.id).all<{ id: string; morty_id: string; level: number; xp: number; data: string; locked: number }>();
   const decks = await ctx.env.DB.prepare("SELECT slot, morty_ids, is_active FROM decks WHERE user_id = ? ORDER BY slot")
     .bind(user.id).all<{ slot: number; morty_ids: string; is_active: number }>();
+  const deckRows = decks.results ?? [];
+  const active = deckRows.find((d) => d.is_active)?.slot ?? 0;
   return json({
     player_id: user.id,
     username: user.username,
+    level: lv.level,
+    streak: extra?.mp_streak ?? 0,
     player_avatar_id: user.avatar_id,
+    xp,
+    xp_lower: lv.lower,
+    xp_upper: lv.upper,
+    coins: user.coins,
+    coupons: user.coupons,
+    permits: 0,
     currency: { coins: user.coins, coupons: user.coupons },
+    decks: deckRows.map((d) => ({ deck_id: d.slot, owned_morty_ids: safeJson(d.morty_ids, []), is_active: !!d.is_active })),
+    active_deck_id: active,
+    decks_owned: Math.max(1, deckRows.length),
+    morty_slots: 750,
+    owned_avatars: [{ player_avatar_id: user.avatar_id }],
+    tags: [],
     morties: (mortys.results ?? []).map((m) => ({
       owned_morty_id: m.id, morty_id: m.morty_id, level: m.level, xp: m.xp, is_locked: !!m.locked, ...safeJson(m.data),
     })),
-    decks: (decks.results ?? []).map((d) => ({ deck_id: d.slot, owned_morty_ids: safeJson(d.morty_ids, []), is_active: !!d.is_active })),
   });
 }
 
