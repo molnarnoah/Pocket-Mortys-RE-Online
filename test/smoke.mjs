@@ -189,6 +189,8 @@ const ru = await post("/pm/session/room-users", { session_id: sid2 });
 assert.equal(ru.world_id, "1"); assert.equal(ru.users.length, 1);
 assert.deepEqual([ru.users[0].username, ru.users[0].x, ru.users[0].z, ru.users[0].direction], ["squanchy_pm", 31, 35, "LEFT"]);
 assert.equal((await post("/pm/session/room-users", { session_id: sid })).users.length, 0); // sid2 has no position yet
+const tk = await post("/pm/session/token", { session_id: sid }); assert.ok(tk.ok && tk.token);
+assert.ok((await post("/session/deck/edit", { slot: 0, mortyIds: [], active: true }, tk.token)).ok); // the token works on the main API
 assert.equal((await post("/pm/arena/unknown", {})).error.code, "NOT_IMPLEMENTED");
 step("original protocol: register, login -> session_start (7 worlds), ping, state, details, join-room (sees others), positions + room users, link");
 

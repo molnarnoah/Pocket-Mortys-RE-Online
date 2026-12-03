@@ -8,7 +8,7 @@
 //                                                          ping_interval, keep_alive, worlds}
 //   every other call: POST JSON with session_id in the body.
 // Errors are {"error": {"code": "<ENUM_NAME>"}} with the code taken from the calling API's error enum.
-import { ApiError, Ctx, Env, User, body, hashPassword, json, now, randomId, setting, sha256 } from "../lib.js";
+import { ApiError, Ctx, Env, User, body, createSession, hashPassword, json, now, randomId, setting, sha256 } from "../lib.js";
 
 const USERNAME = /^[A-Za-z0-9_\-]{3,20}$/;
 const PING_INTERVAL = 30;   // seconds between client pings
@@ -231,4 +231,12 @@ export async function roomUsers(ctx: Ctx): Promise<Response> {
     world_id: me.world_id,
     users: (rows.results ?? []).map((r) => ({ player_id: r.id, username: r.username, player_avatar_id: r.avatar_id, x: r.pos_x, z: r.pos_z, direction: r.facing })),
   });
+}
+
+// POST /pm/session/token {session_id} -> {ok, token, user}: a normal API token for the session's account, so the
+// RE Online screens (Arena, trading, raids) opened from the multiplayer world act as the same player.
+export async function sessionToken(ctx: Ctx): Promise<Response> {
+  const { user } = await requireSession(ctx);
+  const token = await createSession(ctx.env, user.id, "windows");
+  return json({ ok: true, token, user: { id: user.id, username: user.username, avatar_id: user.avatar_id, coins: user.coins, coupons: user.coupons } });
 }
