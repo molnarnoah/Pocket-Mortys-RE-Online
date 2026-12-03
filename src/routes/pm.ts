@@ -205,3 +205,30 @@ export async function joinRoom(ctx: Ctx): Promise<Response> {
     incentive: {},
   });
 }
+
+// POST /pm/session/position {session_id, x, z, direction} - the player's tile in its current room.
+export async function position(ctx: Ctx): Promise<Response> {
+  const { sessionId, b } = await requireSession(ctx);
+  const x = Number(b.x), z = Number(b.z);
+  if (!Number.isInteger(x) || !Number.isInteger(z) || Math.abs(x) > 10000 || Math.abs(z) > 10000) return pmError("FAILED");
+  const dir = typeof b.direction === "string" ? b.direction.slice(0, 8) : "DOWN";
+  const t = now();
+  await ctx.env.DB.prepare("UPDATE pm_sessions SET pos_x = ?, pos_z = ?, facing = ?, pos_at = ?, last_ping = ? WHERE session_id = ?")
+    .bind(x, z, dir, t, t, sessionId).run();
+  return json({});
+}
+
+// POST /pm/session/room-users {session_id} - everyone else present in the caller's room, with positions.
+export async function roomUsers(ctx: Ctx): Promise<Response> {
+  const { user, sessionId } = await requireSession(ctx);
+  const me = await ctx.env.DB.prepare("SELECT world_id FROM pm_sessions WHERE session_id = ?").bind(sessionId).first<{ world_id: string | null }>();
+  if (!me?.world_id) return json({ world_id: null, users: [] });
+  const rows = await ctx.env.DB.prepare(
+    `SELECT u.id, u.username, u.avatar_id, s.pos_x, s.pos_z, s.facing FROM pm_sessions s JOIN users u ON u.id = s.user_id
+     WHERE s.world_id = ? AND s.user_id != ? AND s.last_ping > ? AND s.pos_x IS NOT NULL ORDER BY s.last_ping DESC LIMIT 30`
+  ).bind(me.world_id, user.id, now() - ROOM_ACTIVE).all<{ id: string; username: string; avatar_id: string; pos_x: number; pos_z: number; facing: string }>();
+  return json({
+    world_id: me.world_id,
+    users: (rows.results ?? []).map((r) => ({ player_id: r.id, username: r.username, player_avatar_id: r.avatar_id, x: r.pos_x, z: r.pos_z, direction: r.facing })),
+  });
+}
